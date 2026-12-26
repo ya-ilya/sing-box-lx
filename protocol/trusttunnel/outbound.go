@@ -71,6 +71,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if options.QUIC && tlsOptions.UTLS != nil && tlsOptions.UTLS.Enabled {
 		return nil, E.New("uTLS is not supported with quic")
 	}
+	if options.QUIC && (options.ClientRandom != "" || options.ClientRandomAuthKey != "") {
+		return nil, E.New("client_random and client_random_auth_key are not supported with quic")
+	}
 	switch options.QUICCongestionControl {
 	case "", "bbr", "cubic", "reno":
 	default:
@@ -88,6 +91,21 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	tlsConfig, err := tls.NewClient(ctx, logger, options.Server, tlsOptions)
 	if err != nil {
 		return nil, err
+	}
+	if options.ClientRandom != "" || options.ClientRandomAuthKey != "" {
+		sni := ""
+		if !tlsOptions.DisableSNI {
+			sni = tlsConfig.ServerName()
+		}
+		randomGenerator, err := trusttunnel.NewClientRandomGenerator(options.ClientRandom, options.ClientRandomAuthKey, sni)
+		if err != nil {
+			return nil, err
+		}
+		if setter, ok := tlsConfig.(interface{ SetClientRandomGenerator(func() ([]byte, error)) }); ok {
+			setter.SetClientRandomGenerator(randomGenerator)
+		} else {
+			return nil, E.New("client_random requires tls.utls")
+		}
 	}
 	outboundDialer, err := dialer.New(ctx, options.DialerOptions, options.ServerIsDomain())
 	if err != nil {
@@ -112,6 +130,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		Username:    options.Username,
 		Password:    options.Password,
 		AppName:     appName,
+		AntiDPI:     options.AntiDPI,
 		HealthCheck: options.HealthCheck,
 		IdleTimeout: idleWindow(options.IdleTimeout, service.PtrFromContext[option.LXResolved](ctx).TrustTunnelOrZero().IdleTimeout),
 	})

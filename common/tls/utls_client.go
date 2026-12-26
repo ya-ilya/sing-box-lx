@@ -42,6 +42,9 @@ type UTLSClientConfig struct {
 	fragmentChosen        bool // lx: SPEC 060 — fragment or record_fragment set in the config, an explicit false included
 	spoof                 string
 	spoofMethod           tlsspoof.Method
+	// lx:begin client_random
+	clientRandomGenerator func() ([]byte, error)
+	// lx:end client_random
 }
 
 func (c *UTLSClientConfig) ServerName() string {
@@ -102,8 +105,19 @@ func (c *UTLSClientConfig) Client(conn net.Conn) (Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newLXUTLSConn(utls.UClient(conn, c.config.Clone(), c.id), c.config.NextProtos), nil // lx: SPEC 122 — ALPN once, release the handshake state
+	lxConn := newLXUTLSConn(utls.UClient(conn, c.config.Clone(), c.id), c.config.NextProtos) // lx: SPEC 122 — ALPN once, release the handshake state
+	// lx:begin client_random
+	lxConn.clientRandomGenerator = c.clientRandomGenerator
+	// lx:end client_random
+	return lxConn, nil
 }
+
+// lx:begin client_random
+func (c *UTLSClientConfig) SetClientRandomGenerator(generator func() ([]byte, error)) {
+	c.clientRandomGenerator = generator
+}
+
+// lx:end client_random
 
 func (c *UTLSClientConfig) SetSessionIDGenerator(generator func(clientHello []byte, sessionID []byte) error) {
 	c.config.SessionIDGenerator = generator
@@ -124,6 +138,9 @@ func (c *UTLSClientConfig) Clone() Config {
 		fragmentChosen:        c.fragmentChosen, // lx: SPEC 060
 		spoof:                 c.spoof,
 		spoofMethod:           c.spoofMethod,
+		// lx:begin client_random
+		clientRandomGenerator: c.clientRandomGenerator,
+		// lx:end client_random
 	}
 	cloned.SetServerName(cloned.serverName)
 	return cloned
@@ -183,6 +200,9 @@ func (c *utlsConnWrapper) WriterReplaceable() bool {
 type utlsALPNWrapper struct {
 	utlsConnWrapper
 	nextProtocols []string
+	// lx:begin client_random
+	clientRandomGenerator func() ([]byte, error)
+	// lx:end client_random
 }
 
 func (c *utlsALPNWrapper) HandshakeContext(ctx context.Context) error {
@@ -213,6 +233,25 @@ func (c *utlsALPNWrapper) HandshakeContext(ctx context.Context) error {
 			return err
 		}
 	}
+	// lx:begin client_random
+	if c.clientRandomGenerator != nil {
+		if len(c.nextProtocols) == 0 {
+			if err := c.BuildHandshakeState(); err != nil {
+				return err
+			}
+		}
+		random, err := c.clientRandomGenerator()
+		if err != nil {
+			return err
+		}
+		if err := c.SetClientRandom(random); err != nil {
+			return err
+		}
+		if err := c.MarshalClientHello(); err != nil {
+			return err
+		}
+	}
+	// lx:end client_random
 	return c.utlsConnWrapper.HandshakeContext(ctx)
 }
 

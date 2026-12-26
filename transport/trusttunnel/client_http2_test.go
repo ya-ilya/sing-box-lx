@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"time"
 
 	M "github.com/sagernet/sing/common/metadata"
 
@@ -107,4 +108,76 @@ func TestHTTP2Preface(t *testing.T) {
 		t.Fatal(connected.err)
 	}
 	connected.session.close()
+}
+
+func TestAntiDPIConn(t *testing.T) {
+	clientRaw, serverConn := net.Pipe()
+	defer clientRaw.Close()
+	defer serverConn.Close()
+
+	clientConn := &antiDPIConn{Conn: clientRaw}
+
+	type readResult struct {
+		data []byte
+		at   time.Time
+		err  error
+	}
+	reads := make(chan readResult, 4)
+	go func() {
+		buf := make([]byte, 64)
+		for {
+			n, err := serverConn.Read(buf)
+			if err != nil {
+				reads <- readResult{err: err}
+				return
+			}
+			reads <- readResult{data: bytes.Clone(buf[:n]), at: time.Now()}
+		}
+	}()
+
+	// An empty write must not consume the first-write trigger.
+	if n, err := clientConn.Write(nil); err != nil || n != 0 {
+		t.Fatalf("empty write: n=%d err=%v", n, err)
+	}
+	if empty := <-reads; empty.err != nil || len(empty.data) != 0 {
+		t.Fatalf("empty read: data=%q err=%v", empty.data, empty.err)
+	}
+
+	payload := []byte("hello world")
+	n, err := clientConn.Write(payload)
+	if err != nil || n != len(payload) {
+		t.Fatalf("first write: n=%d err=%v, want n=%d", n, err, len(payload))
+	}
+
+	first := <-reads
+	if first.err != nil {
+		t.Fatalf("first read: %v", first.err)
+	}
+	if string(first.data) != "h" {
+		t.Fatalf("first read = %q, want %q", first.data, "h")
+	}
+
+	second := <-reads
+	if second.err != nil {
+		t.Fatalf("second read: %v", second.err)
+	}
+	if string(second.data) != "ello world" {
+		t.Fatalf("second read = %q, want %q", second.data, "ello world")
+	}
+	if gap := second.at.Sub(first.at); gap < antiDPIDelay {
+		t.Fatalf("pause between first byte and remainder = %s, want >= %s", gap, antiDPIDelay)
+	}
+
+	// Subsequent writes pass through without splitting.
+	next := []byte("second write")
+	if n, err := clientConn.Write(next); err != nil || n != len(next) {
+		t.Fatalf("second write: n=%d err=%v", n, err)
+	}
+	third := <-reads
+	if third.err != nil {
+		t.Fatalf("third read: %v", third.err)
+	}
+	if string(third.data) != "second write" {
+		t.Fatalf("third read = %q, want %q", third.data, "second write")
+	}
 }

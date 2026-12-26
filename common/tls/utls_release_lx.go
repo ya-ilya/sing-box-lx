@@ -58,6 +58,7 @@ func (c *lxUTLSConn) HandshakeContext(ctx context.Context) error {
 	// TLS 1.3 the state it would rebuild from is gone below; on TLS 1.2 the
 	// hello stays as it was sent, for a renegotiation.
 	c.nextProtocols = nil
+	c.clientRandomGenerator = nil
 	releaseHandshakeState(c.UConn)
 	return nil
 }

@@ -78,6 +78,9 @@ type ClientOptions struct {
 	// AppName is the application string sent in the user agent and in every UDP
 	// frame; "unknown" when empty.
 	AppName string
+	// AntiDPI splits the first TCP write (the TLS ClientHello) into a single
+	// byte followed by a 25 ms pause before the remainder. Ignored for HTTP/3.
+	AntiDPI bool
 	// HealthCheck enables CONNECT _check before a dial on a session that has
 	// been silent for longer than 30 s. It is never sent on a timer.
 	HealthCheck bool
@@ -111,6 +114,7 @@ type Client struct {
 	congestion     string
 	authorization  string
 	appName        string
+	antiDPI        bool
 	userAgent      string
 	userAgentUDP   string
 	userAgentCheck string
@@ -213,6 +217,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		congestion:     congestion,
 		authorization:  BasicAuthorization(options.Username, options.Password),
 		appName:        appName,
+		antiDPI:        options.AntiDPI,
 		userAgent:      UserAgent(appName),
 		userAgentUDP:   UserAgentUDP(),
 		userAgentCheck: UserAgentCheck(),

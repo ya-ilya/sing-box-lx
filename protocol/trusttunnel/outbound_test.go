@@ -52,6 +52,31 @@ func TestOutboundValidation(t *testing.T) {
 			options.QUIC = true
 			options.TLS.ALPN = badoption.Listable[string]{"h2"}
 		}, "tls.alpn must contain h3"},
+		{"client_random with quic", func(options *option.TrustTunnelOutboundOptions) {
+			options.QUIC = true
+			options.ClientRandom = "aabbcc"
+		}, "not supported with quic"},
+		{"client_random_auth_key with quic", func(options *option.TrustTunnelOutboundOptions) {
+			options.QUIC = true
+			options.ClientRandomAuthKey = "01020304"
+		}, "not supported with quic"},
+		{"client_random_auth_key with empty sni", func(options *option.TrustTunnelOutboundOptions) {
+			options.TLS.DisableSNI = true
+			options.TLS.Insecure = true
+			options.TLS.UTLS = &option.OutboundUTLSOptions{Enabled: true, Fingerprint: "chrome"}
+			options.ClientRandomAuthKey = "01020304"
+		}, "requires non-empty SNI"},
+		{"client_random invalid hex", func(options *option.TrustTunnelOutboundOptions) {
+			options.TLS.UTLS = &option.OutboundUTLSOptions{Enabled: true, Fingerprint: "chrome"}
+			options.ClientRandom = "zzzz"
+		}, "invalid client_random prefix"},
+		{"client_random mask length mismatch", func(options *option.TrustTunnelOutboundOptions) {
+			options.TLS.UTLS = &option.OutboundUTLSOptions{Enabled: true, Fingerprint: "chrome"}
+			options.ClientRandom = "aabb/ff"
+		}, "must match prefix length"},
+		{"client_random without utls", func(options *option.TrustTunnelOutboundOptions) {
+			options.ClientRandom = "aabb"
+		}, "requires tls.utls"},
 	}
 	for _, testCase := range cases {
 		options := validOutboundOptions()

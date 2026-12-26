@@ -21,6 +21,9 @@ type TrustTunnelOutboundOptions struct {
 	Network               NetworkList         `json:"network,omitempty"`
 	QUIC                  bool                `json:"quic,omitempty"`
 	QUICCongestionControl string              `json:"quic_congestion_control,omitempty" enum:"bbr,cubic,reno"`
+	AntiDPI               bool                `json:"anti_dpi,omitempty"`
+	ClientRandom          string              `json:"client_random,omitempty"`
+	ClientRandomAuthKey   string              `json:"client_random_auth_key,omitempty"`
 	HealthCheck           bool                `json:"health_check,omitempty"`
 	IdleTimeout           *badoption.Duration `json:"idle_timeout,omitempty"`
 	OutboundTLSOptionsContainer

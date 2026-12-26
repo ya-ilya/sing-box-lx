@@ -3,9 +3,13 @@ package trusttunnel
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/sagernet/sing/common/baderror"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -19,7 +23,11 @@ func (c *Client) connectHTTP2(ctx context.Context) (sessionConn, error) {
 	if err != nil {
 		return nil, E.Cause(err, "dial tcp")
 	}
-	tlsConn, err := c.tlsHandshake(ctx, conn, c.tlsConfig)
+	var handshakeConn net.Conn = conn
+	if c.antiDPI {
+		handshakeConn = &antiDPIConn{Conn: conn}
+	}
+	tlsConn, err := c.tlsHandshake(ctx, handshakeConn, c.tlsConfig)
 	if err != nil {
 		conn.Close()
 		return nil, E.Cause(err, "TLS handshake")
@@ -150,4 +158,38 @@ func (s *http2Session) alive() bool {
 
 func (s *http2Session) close() error {
 	return s.conn.Close()
+}
+
+const antiDPIDelay = 25 * time.Millisecond
+
+// antiDPIConn splits the first non-empty write larger than one byte into the
+// first byte, a 25 ms pause, and the remainder, then passes all further writes
+// straight through.
+type antiDPIConn struct {
+	net.Conn
+	done   atomic.Bool
+	access sync.Mutex
+}
+
+func (c *antiDPIConn) Write(b []byte) (int, error) {
+	if c.done.Load() || len(b) == 0 {
+		return c.Conn.Write(b)
+	}
+	c.access.Lock()
+	defer c.access.Unlock()
+	if c.done.Load() {
+		return c.Conn.Write(b)
+	}
+	if len(b) == 1 {
+		c.done.Store(true)
+		return c.Conn.Write(b)
+	}
+	n1, err := c.Conn.Write(b[:1])
+	if err != nil || n1 < 1 {
+		return n1, err
+	}
+	time.Sleep(antiDPIDelay)
+	n2, err := c.Conn.Write(b[1:])
+	c.done.Store(true)
+	return n1 + n2, err
 }
