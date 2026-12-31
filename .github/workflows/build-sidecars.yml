@@ -1,0 +1,55 @@
+name: Build Sieve Sidecars
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["sidecar-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Fork submodules
+        run: git submodule update --init --depth 1 submodules/*
+
+      - name: Go toolchain pin
+        id: go_pin
+        run: echo "version=$(tr -d '[:space:]' < go.version | sed 's/^go//')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ steps.go_pin.outputs.version }}
+          cache: true
+
+      - name: Build Linux & Windows sidecars
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make -f Makefile.lx lx-build LX_OUTPUT=dist/sing-box-x86_64-unknown-linux-gnu
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 make -f Makefile.lx lx-build LX_OUTPUT=dist/sing-box-x86_64-pc-windows-msvc.exe
+          ls -lh dist/
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: sing-box-lx-sidecars
+          path: dist/sing-box-*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/sidecar-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/sing-box-x86_64-unknown-linux-gnu \
+            dist/sing-box-x86_64-pc-windows-msvc.exe \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Sieve sidecars ${GITHUB_REF_NAME}" \
+            --generate-notes
